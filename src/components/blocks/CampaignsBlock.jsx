@@ -355,7 +355,7 @@ function ComparativaCard({ comparativa }) {
     <Card style={{ padding: 'clamp(16px, 3vw, 20px)', marginBottom: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>Comparativa Meta vs Google</div>
       <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 16 }}>
-        Intención de <b style={{ fontWeight: 600 }}>agendamiento</b> (citas sobre leads) y de <b style={{ fontWeight: 600 }}>asistencia</b> (acuden sobre citas confirmadas) de cada plataforma.
+        Intención de <b style={{ fontWeight: 600 }}>agendamiento</b> (citas sobre leads) y de <b style={{ fontWeight: 600 }}>asistencia</b> (acuden sobre citas agendadas) de cada plataforma.
       </div>
       <div className="cmp-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         {PLATFORMS.map((p) => {

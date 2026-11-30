@@ -126,16 +126,22 @@ function buildAsistencias(nAsistidas, nNoShow) {
 }
 
 function buildCampanas(totalLeads, contactados, citas, asistencias) {
-  // Split Meta/Google. Meta trae el grueso (82 %) y Google el resto.
-  const metaShare = 0.82;
-  const metaLeads = Math.round(totalLeads * metaShare);
-  const metaContact = Math.round(contactados * metaShare);
-  const metaCitas = Math.round(citas * metaShare);
-  const metaAsist = Math.round(asistencias * metaShare);
-  const googleLeads = totalLeads - metaLeads;
-  const googleContact = contactados - metaContact;
-  const googleCitas = citas - metaCitas;
-  const googleAsist = asistencias - metaAsist;
+  // Realidad del sector: los leads de Meta son más (tráfico frío, mayor
+  // volumen, menor intención) y los de Google son menos pero con más
+  // intención (búsqueda activa). Por eso Google convierte mejor en
+  // agendamiento y en asistencia, aunque trae menos leads y menos citas
+  // totales. Las sumas cuadran con las cifras globales del dashboard.
+  const metaShareLeads = 0.77;
+  const metaLeads    = Math.round(totalLeads   * metaShareLeads);
+  const metaContact  = Math.round(contactados  * metaShareLeads);
+  // Agendamiento: Meta ~56 %, Google ~71 %. Media ponderada ≈ 60 %.
+  const metaCitas    = Math.round(metaLeads * 0.56);
+  const googleLeads  = totalLeads   - metaLeads;
+  const googleContact= contactados  - metaContact;
+  const googleCitas  = citas        - metaCitas;
+  // Asistencia: Meta ~58 %, Google ~68 %. Media ponderada ≈ 60 %.
+  const metaAsist    = Math.round(metaCitas * 0.58);
+  const googleAsist  = asistencias  - metaAsist;
 
   // Pesos de las 5 campañas de Meta y las 3 de Google.
   const pesosMeta   = [0.30, 0.24, 0.20, 0.16, 0.10];
@@ -183,9 +189,11 @@ function buildCampanas(totalLeads, contactados, citas, asistencias) {
   return rows;
 }
 
-function buildComparativaPlataformas(rows, asistConfirmadasTotal) {
-  // Agrupa cada plataforma y calcula tasa de agendamiento (citas/leads) y
-  // tasa de asistencia (asisten / asistConfirmadas = asisten+ausentes).
+function buildComparativaPlataformas(rows) {
+  // Agrupa cada plataforma y calcula:
+  //   - tasa de agendamiento = citas / leads
+  //   - tasa de asistencia   = asistidos / citas
+  // Mismos denominadores que los tramos del embudo, para que todo cuadre.
   const by = { meta: { leads: 0, citas: 0, asistencias: 0 }, google: { leads: 0, citas: 0, asistencias: 0 } };
   rows.forEach((r) => {
     const k = r.plataforma === 'google' ? 'google' : 'meta';
@@ -193,18 +201,15 @@ function buildComparativaPlataformas(rows, asistConfirmadasTotal) {
     by[k].citas += r.citas;
     by[k].asistencias += r.asistencias;
   });
-  const totalCitas = by.meta.citas + by.google.citas;
   return ['meta', 'google'].map((k) => {
     const b = by[k];
-    const sharePlataforma = totalCitas > 0 ? b.citas / totalCitas : 0;
-    const confirmadas = Math.round(asistConfirmadasTotal * sharePlataforma);
     return {
       key: k,
       leads: b.leads,
       citas: b.citas,
       asistencias: b.asistencias,
       tasaAgendamiento: b.leads > 0 ? parseFloat(((b.citas / b.leads) * 100).toFixed(1)) : null,
-      tasaAsistencia: confirmadas > 0 ? parseFloat(((b.asistencias / confirmadas) * 100).toFixed(1)) : null,
+      tasaAsistencia:   b.citas > 0 ? parseFloat(((b.asistencias / b.citas) * 100).toFixed(1)) : null,
     };
   });
 }
@@ -313,8 +318,12 @@ export function buildDemoData(period = 'last_month') {
 
   const evolucion = buildEvolucion(totalLeads, leadsContactados, citasNuevas);
   const asistenciasRecientes = buildAsistencias(Math.min(citasAsistidas, 12), Math.min(citasNoShow, 5));
-  const campanas = buildCampanas(totalLeads, leadsContactados, citasNuevas, citasAsistidas);
-  const comparativaPlataformas = buildComparativaPlataformas(campanas, confirmadas);
+  // Para la comparativa Meta/Google usamos SOLO las asistencias de citas
+  // nuevas (sin rescate). Así los ratios de asistencia son coherentes con
+  // el denominador de agendamiento (citas nuevas sobre leads del periodo).
+  const asistenciasDeCitasNuevas = Math.round(citasNuevas * 0.60); // ≈108
+  const campanas = buildCampanas(totalLeads, leadsContactados, citasNuevas, asistenciasDeCitasNuevas);
+  const comparativaPlataformas = buildComparativaPlataformas(campanas);
   const objeciones = buildObjeciones(leadsContactados);
   const historico = buildHistorico();
 
