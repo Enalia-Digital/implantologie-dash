@@ -1135,6 +1135,7 @@ export function transformData(raw, clinicId, period, vista = 'activacion') {
         confirmo: a.confirmo || null,
         recordatorioCanal: a.recordatorio_canal || null,
         semaforo: a.semaforo || null,
+        motivoGestion: a.motivo_gestion || null,
         uid: a.uid || null,
         rescheduleUrl: a.uid ? `https://cal.com/reschedule/${String(a.uid).trim()}` : null,
       };
@@ -1178,8 +1179,44 @@ export function transformData(raw, clinicId, period, vista = 'activacion') {
         confirmo: a.confirmo || null,
         recordatorioCanal: a.recordatorio_canal || null,
         semaforo: a.semaforo || null,
+        motivoGestion: a.motivo_gestion || null,
         uid: a.uid || null,
         rescheduleUrl: a.uid ? `https://cal.com/reschedule/${String(a.uid).trim()}` : null,
+      };
+    });
+
+  // Citas canceladas: las marcadas como canceladas en el CRM. Mostramos el
+  // motivo/contexto (motivo_gestion) cuando lo haya, para poder revisarlas.
+  const citasCanceladas = appointments
+    .filter((a) => {
+      const lid = a.lead_id ? String(a.lead_id).trim() : null;
+      if (lid && demoLeadIds.has(lid)) return false;
+      if (isDemoPhone(a.phone)) return false;
+      const st = String(a.appointment_status || '').trim().toLowerCase();
+      if (st !== 'cancelled' && st !== 'cancelada') return false;
+      if (clinicId === 'general') return true;
+      const ac = normalizeClinic(a.clinic_id);
+      if (ac) return ac === clinicId;
+      const lead = lid ? leadMap.get(lid) : null;
+      return lead ? normalizeClinic(lead.preferred_clinic_id) === clinicId : false;
+    })
+    .sort((a, b) => new Date(b.appointment_start || b._createdTime) - new Date(a.appointment_start || a._createdTime))
+    .map((a) => {
+      const lid = a.lead_id ? String(a.lead_id).trim() : null;
+      const lead = lid ? leadMap.get(lid) : null;
+      const clinicKey = normalizeClinic(a.clinic_id)
+        || (lead ? normalizeClinic(lead.preferred_clinic_id) : null)
+        || 'otras';
+      return {
+        recordId: a._recordId,
+        appointmentId: a.appointment_id || null,
+        leadId: lid,
+        nombre: a.patient_name || lead?.full_name || 'Sin nombre',
+        clinicKey,
+        clinicRaw: a.clinic_id || lead?.preferred_clinic_id || null,
+        appointmentStart: a.appointment_start || null,
+        phone: a.phone || lead?.phone || null,
+        motivoGestion: a.motivo_gestion || null,
       };
     });
 
@@ -1265,6 +1302,7 @@ export function transformData(raw, clinicId, period, vista = 'activacion') {
     serieReintentos,
     citasPendientesConfirmar,
     citasProximas,
+    citasCanceladas,
     tiempoContactoMin,
     tiempoRespuestaSeg,
     costeLlamadas,

@@ -59,6 +59,7 @@ const FIELDS = {
     'fldeexdjxB54w3ZUF', // confirmo (si / no / no_preguntado)
     'fldtM0FpZIA5YIJnA', // recordatorio_canal (whatsapp / llamada)
     'flddmgFkeVutoMSKj', // semaforo (pendiente / verde / amarillo / rojo / rescate)
+    'fldpsRozi1e6VXY9d', // motivo_gestion (contexto al cancelar/reagendar)
   ],
   call_tasks: [
     'fldGbpq0zFjNSWzf4', // task_id
@@ -171,6 +172,7 @@ function fieldMap(tableName) {
       fldeexdjxB54w3ZUF: 'confirmo',
       fldtM0FpZIA5YIJnA: 'recordatorio_canal',
       flddmgFkeVutoMSKj: 'semaforo',
+      fldpsRozi1e6VXY9d: 'motivo_gestion',
     },
     call_tasks: {
       fldGbpq0zFjNSWzf4: 'task_id',
