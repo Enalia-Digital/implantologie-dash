@@ -1,6 +1,11 @@
-// PATCH Airtable appointments.attendance_status desde el dashboard, y
-// reenvia el evento a n8n. Solo acepta 'attended' | 'no_show' | 'clear'
-// para no ensuciar la tabla desde el UI.
+// PATCH Airtable appointments desde el dashboard.
+//
+// Dos tipos de acción:
+//  - Asistencia: 'attended' | 'no_show' | 'clear'. Actualiza el estado de la
+//    cita y reenvia el evento a n8n (confirmar asistencia).
+//  - Gestión:    'cancelled' (marca la cita cancelada en el CRM) | 'note'
+//    (solo guarda un motivo/contexto). NO tocan cal.com ni avisan a la clínica,
+//    y NO llaman al webhook de n8n. Guardan el motivo opcional en motivo_gestion.
 
 const BASE_ID = 'appjepGJjnf1ID4Uo';
 const APPT_TABLE = 'tblPqgB4or5EfWpYe';
@@ -9,12 +14,16 @@ const APPT_TABLE = 'tblPqgB4or5EfWpYe';
 // mantener retrocompatibilidad con integraciones que aun lean la vieja.
 const APPT_STATUS_FIELD = 'fld3q3B11hxhG8nv6';
 const ATTENDANCE_FIELD = 'fldx1V9Kh8xWaViJQ';
+// Motivo/contexto opcional al cancelar o reagendar (solo informativo).
+const MOTIVO_FIELD = 'fldpsRozi1e6VXY9d';
 
 // El webhook n8n espera GET con query params — devuelve 404 a POST.
 const N8N_WEBHOOK = 'https://n8n-enalia-n8n.gjammw.easypanel.host/webhook/confirmar-asistencia';
 
-// Valores del select attendance_status en Airtable.
-const ALLOWED = new Set(['attended', 'no_show', 'clear']);
+// Acciones de asistencia (disparan webhook) y de gestión (no lo disparan).
+const ATTEND = new Set(['attended', 'no_show', 'clear']);
+const GESTION = new Set(['cancelled', 'note']);
+const ALLOWED = new Set([...ATTEND, ...GESTION]);
 
 function buildWebhookUrl(payload) {
   const qs = new URLSearchParams();
@@ -42,15 +51,31 @@ export default async function handler(req, res) {
   const recordId = body?.recordId;
   const status = String(body?.status || '').trim().toLowerCase();
   const meta = body?.meta || {};
+  // Motivo/contexto opcional. Se recorta y se limita para no ensuciar la tabla.
+  const motivoRaw = typeof body?.motivo === 'string' ? body.motivo.trim() : '';
+  const motivo = motivoRaw ? motivoRaw.slice(0, 2000) : '';
 
   if (!recordId || typeof recordId !== 'string' || !recordId.startsWith('rec')) {
     return res.status(400).json({ error: 'recordId invalido' });
   }
   if (!ALLOWED.has(status)) {
-    return res.status(400).json({ error: 'status debe ser attended | no_show | clear' });
+    return res.status(400).json({ error: 'status debe ser attended | no_show | clear | cancelled | note' });
+  }
+  if (status === 'note' && !motivo) {
+    return res.status(400).json({ error: 'note requiere un motivo' });
   }
 
-  const fieldValue = status === 'clear' ? null : status;
+  // Construimos los campos a actualizar segun la accion.
+  const fields = {};
+  if (ATTEND.has(status)) {
+    const fieldValue = status === 'clear' ? null : status;
+    fields[APPT_STATUS_FIELD] = fieldValue;
+    fields[ATTENDANCE_FIELD] = fieldValue;
+  } else if (status === 'cancelled') {
+    fields[APPT_STATUS_FIELD] = 'cancelled';
+  }
+  // El motivo se guarda siempre que venga (cancelar o nota). No se envia a nadie.
+  if (motivo) fields[MOTIVO_FIELD] = motivo;
 
   try {
     // 1) Airtable PATCH
@@ -61,12 +86,7 @@ export default async function handler(req, res) {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        fields: {
-          [APPT_STATUS_FIELD]: fieldValue,
-          [ATTENDANCE_FIELD]: fieldValue,
-        },
-      }),
+      body: JSON.stringify({ fields }),
     });
 
     if (!airtableRes.ok) {
@@ -81,13 +101,14 @@ export default async function handler(req, res) {
     }
     const json = await airtableRes.json();
 
-    // 2) Reenvio a n8n via GET con query params.
+    // 2) Reenvio a n8n via GET con query params — SOLO para asistencia.
+    //    Cancelar / nota no avisan a la clínica ni tocan cal.com.
     //    Fire-and-forget: si falla no rompe la confirmacion, se reporta en la
     //    respuesta para poder debuggearlo desde el cliente.
     let webhookOk = null;
     let webhookErr = null;
     let webhookStatus = null;
-    try {
+    if (ATTEND.has(status)) try {
       const payload = {
         source: 'dashboard-implantologie',
         event: 'confirmar_asistencia',

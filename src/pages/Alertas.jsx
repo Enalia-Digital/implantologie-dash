@@ -231,21 +231,69 @@ function confInfo(item) {
   return { label: 'Sin confirmar', color: 'var(--text-muted)', bg: 'var(--bg-hover)', border: 'var(--border-hairline)' };
 }
 
-function ProximaCard({ item, index }) {
+function ProximaCard({ item, index, onResolved }) {
   const [mounted, setMounted] = useState(false);
+  // mode: null (botones) | 'cancel' | 'reschedule' → muestra el panel de contexto.
+  const [mode, setMode] = useState(null);
+  const [note, setNote] = useState('');
+  const [state, setState] = useState('idle'); // idle | saving | done | error
+  const [error, setError] = useState(null);
+
   useEffect(() => {
     const t = setTimeout(() => setMounted(true), index * 40);
     return () => clearTimeout(t);
   }, [index]);
+
   const conf = confInfo(item);
+  const gone = state === 'done';
+  const busy = state === 'saving';
+
+  const post = useCallback(async (status) => {
+    setState('saving');
+    setError(null);
+    try {
+      const res = await fetch('/api/appointment-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recordId: item.recordId, status, motivo: note.trim() || undefined }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setState('done');
+      try { window.dispatchEvent(new Event('airtable:refresh')); } catch {}
+      setTimeout(() => onResolved?.(item.recordId), 320);
+    } catch (e) {
+      setState('error');
+      setError(e.message);
+    }
+  }, [item, note, onResolved]);
+
+  // Reagendar: guardamos el motivo (si lo hay) sin bloquear y abrimos cal.com.
+  const onReagendarClick = useCallback(() => {
+    if (note.trim()) {
+      try {
+        fetch('/api/appointment-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ recordId: item.recordId, status: 'note', motivo: note.trim() }),
+        }).catch(() => {});
+        window.dispatchEvent(new Event('airtable:refresh'));
+      } catch {}
+    }
+    // El propio <a> abre cal.com en una pestaña nueva (no hacemos preventDefault).
+  }, [item, note]);
+
   return (
     <article
+      data-gone={gone}
       style={{
         background: 'var(--card-bg)', border: '1px solid var(--border-hairline)',
         borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8,
-        opacity: mounted ? 1 : 0,
-        transform: mounted ? 'translateY(0)' : 'translateY(6px)',
-        transition: `opacity 220ms ${EASE}, transform 260ms ${EASE}`,
+        opacity: mounted && !gone ? 1 : 0,
+        transform: mounted && !gone ? 'translateY(0) scale(1)' : 'translateY(6px) scale(0.985)',
+        maxHeight: gone ? 0 : 600,
+        overflow: 'hidden',
+        transition: `opacity 220ms ${EASE}, transform 260ms ${EASE}, max-height 320ms ${EASE}, padding 300ms ${EASE}`,
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
@@ -274,14 +322,133 @@ function ProximaCard({ item, index }) {
         </div>
       )}
 
-      {item.rescheduleUrl && (
-        <a href={item.rescheduleUrl} target="_blank" rel="noopener noreferrer" className="alert-btn alert-btn-reschedule" style={{ marginTop: 2 }}>
-          <svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M13 7.5A5.5 5.5 0 1 1 11.5 3.7" />
-            <path d="M13 2v3.5H9.5" />
-          </svg>
-          Reagendar
-        </a>
+      {/* Botones por defecto */}
+      {mode === null && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+          {item.rescheduleUrl && (
+            <button type="button" className="alert-btn" onClick={() => setMode('reschedule')}>
+              <svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M13 7.5A5.5 5.5 0 1 1 11.5 3.7" /><path d="M13 2v3.5H9.5" />
+              </svg>
+              Reagendar
+            </button>
+          )}
+          <button type="button" className="alert-btn alert-btn-no" onClick={() => setMode('cancel')}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
+            </svg>
+            Cancelar
+          </button>
+        </div>
+      )}
+
+      {/* Panel de contexto opcional antes de confirmar */}
+      {mode !== null && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)' }}>
+            {mode === 'cancel' ? 'Cancelar cita' : 'Reagendar cita'}
+          </div>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Motivo o contexto (opcional). Ej.: el paciente avisó que le surgió un imprevisto."
+            rows={2}
+            disabled={busy}
+            style={{
+              width: '100%', resize: 'vertical', boxSizing: 'border-box',
+              fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit',
+              color: 'var(--text-primary)', background: 'var(--bg-hover)',
+              border: '1px solid var(--border-hairline)', borderRadius: 8, padding: '8px 10px',
+            }}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="alert-btn" disabled={busy} onClick={() => { setMode(null); setNote(''); setError(null); }}>
+              Volver
+            </button>
+            {mode === 'cancel' ? (
+              <button
+                type="button"
+                className="alert-btn alert-btn-no"
+                data-active="true"
+                disabled={busy}
+                onClick={() => post('cancelled')}
+              >
+                {busy ? 'Guardando…' : 'Confirmar cancelación'}
+              </button>
+            ) : (
+              <a
+                href={item.rescheduleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="alert-btn alert-btn-reschedule"
+                style={{ marginTop: 0, flex: 1 }}
+                onClick={onReagendarClick}
+              >
+                Abrir cal.com
+              </a>
+            )}
+          </div>
+          {mode === 'reschedule' && (
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+              El reagendado se hace en cal.com. El motivo, si lo escribes, se guarda para tener el contexto.
+            </div>
+          )}
+        </div>
+      )}
+
+      {state === 'error' && (
+        <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 2 }}>{error || 'Error al guardar. Reintenta.'}</div>
+      )}
+    </article>
+  );
+}
+
+function CanceladaCard({ item, index }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), index * 35);
+    return () => clearTimeout(t);
+  }, [index]);
+  return (
+    <article
+      style={{
+        background: 'var(--card-bg)', border: '1px solid var(--border-hairline)',
+        borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8,
+        opacity: mounted ? 1 : 0,
+        transform: mounted ? 'translateY(0)' : 'translateY(6px)',
+        transition: `opacity 220ms ${EASE}, transform 260ms ${EASE}`,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.25 }}>{item.nombre}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+            {CLINIC_LABEL[item.clinicKey] || item.clinicRaw || 'Sin clínica'}
+          </div>
+        </div>
+        <span style={{
+          fontSize: 10, fontWeight: 600, letterSpacing: '0.02em', whiteSpace: 'nowrap',
+          padding: '3px 9px', borderRadius: 999,
+          background: 'rgba(230, 92, 100, 0.12)', color: 'var(--red)', border: '1px solid rgba(230, 92, 100, 0.4)',
+        }}>
+          Cancelada
+        </span>
+      </div>
+
+      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+        {fmtDateBold(item.appointmentStart)}
+      </div>
+
+      {item.motivoGestion ? (
+        <div style={{
+          fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45,
+          padding: '8px 10px', borderRadius: 8, background: 'var(--bg-hover)',
+          border: '1px solid var(--border-hairline)', whiteSpace: 'pre-wrap',
+        }}>
+          {item.motivoGestion}
+        </div>
+      ) : (
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic' }}>Sin motivo registrado</div>
       )}
     </article>
   );
@@ -298,8 +465,17 @@ export default function Alertas() {
 
   const proximas = data?.citasProximas || [];
   const proximasVisible = useMemo(() => (
-    proximas.filter((p) => filter === 'general' || p.clinicKey === filter)
-  ), [proximas, filter]);
+    proximas
+      .filter((p) => !dismissed.has(p.recordId))
+      .filter((p) => filter === 'general' || p.clinicKey === filter)
+  ), [proximas, dismissed, filter]);
+
+  const canceladas = data?.citasCanceladas || [];
+  const canceladasVisible = useMemo(() => (
+    canceladas
+      .filter((p) => !dismissed.has(p.recordId))
+      .filter((p) => filter === 'general' || p.clinicKey === filter)
+  ), [canceladas, dismissed, filter]);
 
   const pendientes = data?.citasPendientesConfirmar || [];
   const visible = useMemo(() => {
@@ -452,7 +628,44 @@ export default function Alertas() {
             gap: 14,
           }}>
             {proximasVisible.map((item, i) => (
-              <ProximaCard key={item.recordId} item={item} index={i} />
+              <ProximaCard key={item.recordId} item={item} index={i} onResolved={onResolved} />
+            ))}
+          </div>
+        </section>
+
+        <section style={{ marginTop: 40 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>
+              Canceladas
+            </h2>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              {loading ? 'Cargando…' : `${canceladasVisible.length}`}
+            </span>
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 0, marginBottom: 16, maxWidth: 680, lineHeight: 1.55 }}>
+            Citas marcadas como canceladas, con su <b style={{ fontWeight: 600 }}>motivo</b> si se dejó alguno. Marcar aquí
+            no cancela en cal.com ni avisa a la clínica: es solo el registro para revisarlo.
+          </p>
+
+          {!loading && canceladasVisible.length === 0 && (
+            <div style={{
+              padding: '40px 24px', textAlign: 'center',
+              border: '1px dashed var(--border-hairline)', borderRadius: 12, background: 'var(--card-bg)',
+            }}>
+              <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)' }}>No hay cancelaciones</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                No hay citas canceladas en este filtro.
+              </div>
+            </div>
+          )}
+
+          <div className="alerts-grid" style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+            gap: 14,
+          }}>
+            {canceladasVisible.map((item, i) => (
+              <CanceladaCard key={item.recordId} item={item} index={i} />
             ))}
           </div>
         </section>
